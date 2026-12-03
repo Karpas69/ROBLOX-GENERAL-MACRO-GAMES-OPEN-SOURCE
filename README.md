@@ -76,3 +76,5 @@ If your FPS or latency causes the macro to press slightly too early or too late,
 ## License
 
 This project is **Open Source** — feel free to inspect, fork, and modify it however you like.
+
+if for some reason its doesnt work for you, i play at 8 ping and 180 hz monitor with 1920x1080 resolution, maybe you need to adjust the timing settings
