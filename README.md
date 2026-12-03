@@ -1,5 +1,5 @@
 # ABA-MIKU-MACRO
-
+Anime Battle Arena QTE Bot MADE BY ~~~KARPAS~~~ * GEMINI *
 An external Quick Time Event (QTE) rhythm macro for **Hatsune Miku** in **Anime Battle Arena (ABA)**.
 
 - **100% AI-Made:** Entirely "vibe coded" and built by Artificial Intelligence.
