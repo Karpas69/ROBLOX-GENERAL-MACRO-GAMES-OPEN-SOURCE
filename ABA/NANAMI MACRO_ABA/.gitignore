@@ -1,0 +1,4 @@
+# Created by nanami_macro.py on each computer: logs and the saved ping range
+debug_bar/
+bar_config.json
+__pycache__/
