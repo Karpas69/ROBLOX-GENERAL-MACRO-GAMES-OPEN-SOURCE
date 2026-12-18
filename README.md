@@ -2,7 +2,7 @@
 
 > **Made by Karpas & AI (Gemini, Claude)** — A public personal/portfolio archive of external Python Computer Vision macros and Quick Time Event (QTE) automation scripts for Roblox games.
 
-- **100% AI-Made ("Vibe Coded"):** Every script in this repository was built entirely using Artificial Intelligence (Gemini; the Miku macro v8 and the ASTD helper v2 were rewritten with Claude) as a hobby and portfolio showcase.
+- **100% AI-Made ("Vibe Coded"):** Every script in this repository was built entirely using Artificial Intelligence (Gemini; Claude rewrote the Miku macro v8 and the ASTD helper v2 and made the Kokushibo macro) as a hobby and portfolio showcase.
 - **100% External & Safe:** All bots operate strictly outside the game using real-time screen capture (`mss` + `OpenCV` + `NumPy`) and OS-level simulated input (`pydirectinput` / Win32 `SendInput`). They **never** inject DLLs, read or write game memory, or modify game files, and contain zero compiled or obfuscated binaries.
 - **100% Open Source:** Every line of Python code is plain-text, readable, and open for anyone to inspect, study, fork, or customize.
 
@@ -17,6 +17,9 @@ ROBLOX-GENERAL-MACRO-GAMES-OPEN-SOURCE/
 │   ├── INICIAR_MIKU.bat      # Double-click launcher for miku_macro.py
 │   ├── numero1.png           # Reference template for digit "1"
 │   └── numero3.png           # Reference template for digit "3"
+├── KOKUSHIBO MACRO_ABA/
+│   ├── kokushibo_macro.py    # Anime Battle Arena (ABA) — Kokushibo moon QTE macro (right-click, ping-aware)
+│   └── INICIAR_KOKUSHIBO.bat # Double-click launcher for kokushibo_macro.py
 ├── ASTD/
 │   ├── AUTOPLAYCLIC.PY       # All Star Tower Defense — AFK helper (Auto Battle, gem limit, anti-idle, auto-reconnect)
 │   └── INICIAR_ASTD.bat      # Double-click launcher for AUTOPLAYCLIC.PY
@@ -30,6 +33,7 @@ ROBLOX-GENERAL-MACRO-GAMES-OPEN-SOURCE/
 | Folder | Target Game | What It Does | Hotkeys |
 | :--- | :--- | :--- | :--- |
 | **`MIKU MACRO_ABA/`** | Anime Battle Arena (ABA) | Detects Miku QTE circles (`1` / `3`), predicts when the closing cyan ring touches the button and presses early enough for your ping | `F8` Pause/Resume · `F9` Exit · `F6`/`F7` Ping range |
+| **`KOKUSHIBO MACRO_ABA/`** | Anime Battle Arena (ABA) | Detects Kokushibo's yellow moon QTE on the sides of the screen, right-clicks (`M2`) once per wave at the right moment for your ping and counts hits (the moons turn blue) | `F8` Pause/Resume · `F9` Exit · `F6`/`F7` Ping range |
 | **`ASTD/`** | All Star Tower Defense | Turns `Auto Battle` back on, confirms the `20 Gems` continue popup (with a per-session limit), anti-idle nudge and optional auto-reconnect | `F8` Pause/Resume · `F9` Exit · `F10` Teach Reconnect |
 | **`STAND OUT/`** | Stand Out | Detects yellow highlighted QTE letters (`E, R, T, Q, W, F, S, A`, etc.) and presses the matching key | `F6` Pause/Resume · `F7` Exit |
 
@@ -46,7 +50,7 @@ Install all dependencies with one command:
 pip install opencv-python numpy mss pydirectinput keyboard
 ```
 
-> **Tip:** Run Command Prompt or PowerShell **as Administrator** so global hotkeys (`F6`–`F10`) and simulated inputs register reliably while the Roblox window is in focus. The Miku and ASTD macros find the Roblox window on any monitor (fullscreen or windowed); Stand Out uses its `--monitor` option.
+> **Tip:** Run Command Prompt or PowerShell **as Administrator** so global hotkeys (`F6`–`F10`) and simulated inputs register reliably while the Roblox window is in focus. The Miku, Kokushibo and ASTD macros find the Roblox window on any monitor (fullscreen or windowed); Stand Out uses its `--monitor` option.
 
 ---
 
@@ -84,7 +88,38 @@ Optional flags: `--mode play|observe`, `--ping 1-6` and `--seconds N` (stop auto
 
 ---
 
-### 2. `ASTD/` — All Star Tower Defense (`AUTOPLAYCLIC.PY`)
+### 2. `KOKUSHIBO MACRO_ABA/` — Anime Battle Arena (Kokushibo Moon QTE Macro)
+
+Some of **Kokushibo**'s moves in Anime Battle Arena show yellow crescent moons on the sides of the screen. A right-click (`M2`) at the right moment turns them blue and adds an extra attack, and only the first right-click on each wave counts. **`kokushibo_macro.py`** makes that right-click for you.
+
+#### How It Works
+1. Finds the Roblox window (fullscreen or windowed, on any monitor) and captures only its left and right 30%, about 40 times per second.
+2. Finds the moons by color (OpenCV HSV masks) and shape: a crescent fills about a quarter of its box, while the yellow training dummies are solid blocks. A wave needs at least 8 moons covering enough area, so the small yellow moons of the slash effects are ignored.
+3. Right-clicks **once per wave**, at the best moment minus your ping: `PERFECT_DELAY_MS` (`310`) minus (middle of your ping range + 15 ms) after the moons appear, e.g. 270 ms with ping `0-50`. A click that comes too early ruins the wave, so the macro waits for the right moment instead of clicking at once.
+4. Gives the 3rd Form's second wave its own click (new yellow moons while the first ones are still blue, or on top of them) and never clicks after the moons are gone, so `M2` never fires Blood Demon Art by accident.
+5. Counts hits (the moons turned blue) and misses, and right-clicks only while Roblox is the active window and the mouse is inside it.
+
+#### How to Run
+Double-click **`INICIAR_KOKUSHIBO.bat`**, or:
+
+```bash
+cd "KOKUSHIBO MACRO_ABA"
+python kokushibo_macro.py
+```
+
+It asks the same two questions as the Miku macro (mode and ping range) and remembers the ping range:
+- **Play** right-clicks for you. Do not right-click the moons yourself: only the first click on a wave counts.
+- **Observe** clicks nothing and logs the moons, your own right-clicks and the move keys (`1`-`4`) in `debug_kokushibo/`. Its summary suggests a `PERFECT_DELAY_MS` from your clicks that turned the moons blue, useful if a game update changes the timing.
+
+Optional flags: `--mode play|observe`, `--ping 1-6` and `--seconds N` (stop automatically).
+
+- **Hotkeys:** `F8` = Pause / Resume · `F9` = Exit (prints the hits and misses) · `F6` = Lower ping range · `F7` = Higher ping range (saved).
+- **Timing (measured):** with ping `0-50`, right-clicks 190-349 ms after the moons appeared turned them blue; 147 ms was too early and 438 ms or more too late.
+- **Tested in game:** 1920x1080, ping range `0-50`: 39 waves of moons with all four moves, 39 hits (100%).
+
+---
+
+### 3. `ASTD/` — All Star Tower Defense (`AUTOPLAYCLIC.PY`)
 
 An AFK helper for **All Star Tower Defense**: keeps Auto Battle on, handles the 20-gem continue popup with a spending limit, keeps Roblox from kicking you for being idle and can reconnect by itself.
 
@@ -113,7 +148,7 @@ python AUTOPLAYCLIC.PY
 
 ---
 
-### 3. `STAND OUT/` — Stand Out (`QTE_STAND_OUT.py`)
+### 4. `STAND OUT/` — Stand Out (`QTE_STAND_OUT.py`)
 
 A computer-vision QTE bot for **Stand Out** that detects highlighted yellow keyboard prompts on screen and presses the corresponding physical key scancode.
 
@@ -159,15 +194,16 @@ Additional CLI utilities built into `QTE_STAND_OUT.py`:
 <details>
 <summary>🇧🇷 Resumo em Português (PT-BR)</summary>
 
-Este repositório público reúne **macros e bots de QTE (Quick Time Event) feitos 100% com Inteligência Artificial (Gemini; o macro da Miku v8 e o ajudante do ASTD v2 foram refeitos com o Claude)** por **Karpas**, publicados como projeto pessoal/portfólio em **código aberto (Open Source)**.
+Este repositório público reúne **macros e bots de QTE (Quick Time Event) feitos 100% com Inteligência Artificial (Gemini; o Claude refez o macro da Miku v8 e o ajudante do ASTD v2 e fez o macro do Kokushibo)** por **Karpas**, publicados como projeto pessoal/portfólio em **código aberto (Open Source)**.
 
 - **Risco de banimento:** usar macros em jogos do Roblox pode violar os Termos de Uso e as regras de cada jogo, principalmente em PvP, e a conta pode ser banida. Use por sua conta e risco.
 - **100% Seguro e Externo:** Todos os scripts funcionam apenas capturando a tela em tempo real (`mss` + `OpenCV` + `NumPy`) e simulando entradas de teclado/mouse (`pydirectinput` / `SendInput` do Windows). Não há injeção de DLL, leitura/escrita de memória nem arquivos compilados ou ofuscados.
 
 ### O que cada pasta faz
 1. **`MIKU MACRO_ABA/` (`miku_macro.py`):** Macro para os círculos de ritmo da **Hatsune Miku** no *Anime Battle Arena (ABA)*, com as teclas `1` e `3` num programa só. Acha a janela do Roblox, reconhece os números usando `numero1.png` / `numero3.png`, mede o anel ciano fechando, calcula o momento em que ele encosta no botão e aperta **antes**, conforme a sua faixa de ping (escolhida ao abrir; o modo *Observe* não aperta nada e só grava um registro para calibrar). Funciona em qualquer resolução e só aperta com o Roblox em primeiro plano. Para abrir: dois cliques em `INICIAR_MIKU.bat`. Atalhos: `F8` (Pausar/Retomar), `F9` (Sair), `F6`/`F7` (faixa de ping menor/maior). Com ping acima de ~150 ms o anel é curto demais e alguns apertos saem atrasados.
-2. **`ASTD/` (`AUTOPLAYCLIC.PY`):** Ajudante de AFK para *All Star Tower Defense*. Religa o **Auto Battle** quando ele desliga (bolinha vermelha) e confirma o popup de **20 Gemas**, mas **no máximo 10 vezes por sessão** (200 gemas), para proteger as suas gemas. Só clica com o Roblox em primeiro plano, funciona em janela ou tela cheia em qualquer monitor, dá um toque leve no mouse depois de 10 minutos sem cliques para o Roblox não te expulsar por inatividade e pode **reconectar sozinho**: quando cair, coloque o mouse em cima do botão *Reconnect* e aperte `F10` uma vez para ensinar. Para abrir: dois cliques em `INICIAR_ASTD.bat`. Atalhos: `F8` (Pausar/Retomar), `F9` (Sair, com um resumo da sessão) e `F10` (ensinar o Reconnect).
-3. **`STAND OUT/` (`QTE_STAND_OUT.py`):** Bot de QTE para *Stand Out*. Recorta a região central da tela, detecta a letra amarela destacada em HSV, compara o formato `32x32` com modelos de letras (`E, R, T, Q, W, F, S, A` e letras extras aprendidas em `qte_templates.json`) e envia a tecla via `SendInput` do Windows. Possui modos `--testar` (testar em print) e `--aprender` (ensinar nova letra). Atalhos: `F6` (Pausar/Retomar) e `F7` (Sair).
+2. **`KOKUSHIBO MACRO_ABA/` (`kokushibo_macro.py`):** Macro para as luas amarelas do **Kokushibo** no *Anime Battle Arena (ABA)*. Quando as luas aparecem nas laterais da tela, ele clica com o **botão direito (M2)** uma vez por leva, no momento certo, adiantado conforme a sua faixa de ping (com ping 0-50, 270 ms depois que as luas aparecem). Ignora os efeitos amarelos dos cortes, clica também na segunda leva de luas da 3ª Forma, nunca clica depois que as luas somem (para não soltar o Blood Demon Art sem querer) e conta os acertos (luas azuis) e os erros. Só clica com o Roblox em primeiro plano e o mouse dentro da janela. Para abrir: dois cliques em `INICIAR_KOKUSHIBO.bat`. Atalhos: `F8` (Pausar/Retomar), `F9` (Sair, com o placar), `F6`/`F7` (faixa de ping menor/maior). Testado no jogo: 39 acertos em 39 levas de luas.
+3. **`ASTD/` (`AUTOPLAYCLIC.PY`):** Ajudante de AFK para *All Star Tower Defense*. Religa o **Auto Battle** quando ele desliga (bolinha vermelha) e confirma o popup de **20 Gemas**, mas **no máximo 10 vezes por sessão** (200 gemas), para proteger as suas gemas. Só clica com o Roblox em primeiro plano, funciona em janela ou tela cheia em qualquer monitor, dá um toque leve no mouse depois de 10 minutos sem cliques para o Roblox não te expulsar por inatividade e pode **reconectar sozinho**: quando cair, coloque o mouse em cima do botão *Reconnect* e aperte `F10` uma vez para ensinar. Para abrir: dois cliques em `INICIAR_ASTD.bat`. Atalhos: `F8` (Pausar/Retomar), `F9` (Sair, com um resumo da sessão) e `F10` (ensinar o Reconnect).
+4. **`STAND OUT/` (`QTE_STAND_OUT.py`):** Bot de QTE para *Stand Out*. Recorta a região central da tela, detecta a letra amarela destacada em HSV, compara o formato `32x32` com modelos de letras (`E, R, T, Q, W, F, S, A` e letras extras aprendidas em `qte_templates.json`) e envia a tecla via `SendInput` do Windows. Possui modos `--testar` (testar em print) e `--aprender` (ensinar nova letra). Atalhos: `F6` (Pausar/Retomar) e `F7` (Sair).
 
 </details>
 
