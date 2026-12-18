@@ -30,6 +30,7 @@ ROBLOX-GENERAL-MACRO-GAMES-OPEN-SOURCE/
 ├── STAND OUT/
 │   └── QTE_STAND_OUT.py      # Stand Out — Highlighted Letter QTE bot (with CLI & learning mode)
 ├── skills/roblox-vision-macros/  # How these macros were built (workflow + lessons), for AI agents and people
+├── skills/hub-architecture-based-on-source/  # Skill based on source: how a big Lua script hub is organized
 └── README.md
 ```
 
@@ -244,6 +245,12 @@ Este repositório público reúne **macros e bots de QTE (Quick Time Event) feit
 
 [`skills/roblox-vision-macros/SKILL.md`](skills/roblox-vision-macros/SKILL.md) (in Portuguese) describes the workflow behind these macros: measure the game with screenshots and videos first, observe mode, calibration from logs, replaying recorded sessions and videos through the code before asking for a new test, the detection rules that worked and the mistakes made along the way. It is written as a Claude Code skill, so an AI agent can follow it, but people can read it too. `exemplos/` has two replay scripts.
 
+
+---
+
+## Skill Based on Source (Lua hub architecture)
+
+[`skills/hub-architecture-based-on-source/SKILL.md`](skills/hub-architecture-based-on-source/SKILL.md) (in Portuguese) is an engineering study of the source code of Aztup Hub, one of the biggest Roblox script hubs: how the files are organized, the build step that bundles many modules into one script, the boot order, Maid/Signal/Services, and the whole declarative UI library (tabs, sections, options, flags, callbacks, keybinds, saved configs, theme, unload). It also lists the bugs and risks found and how to apply the same design in your own legitimate projects (a game, a Studio plugin, a tool). The cheat logic and the protection/licensing parts are left out on purpose.
 ---
 
 ## Disclaimer & License
