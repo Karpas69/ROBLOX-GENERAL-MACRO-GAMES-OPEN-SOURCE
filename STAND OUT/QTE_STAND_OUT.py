@@ -173,6 +173,69 @@ VK_F6, VK_F7 = 0x75, 0x76
 
 
 # ----------------------------------------------------------------------------
+# Janela do Roblox (so aperta tecla com o Roblox na frente)
+# ----------------------------------------------------------------------------
+if IS_WIN:
+    from ctypes import wintypes
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    def _nome_do_processo(hwnd):
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        handle = _kernel32.OpenProcess(0x1000, False, pid.value) if pid.value else None
+        if not handle:
+            return ""
+        try:
+            size = wintypes.DWORD(1024)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if _kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return os.path.basename(buffer.value).lower()
+            return ""
+        finally:
+            _kernel32.CloseHandle(handle)
+
+    def roblox_em_foco():
+        """True quando a janela da frente e o Roblox (o jogo, nunca o Roblox Studio).
+        Assim o bot nunca digita letras no Discord, no navegador etc."""
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        nome = _nome_do_processo(hwnd)
+        if "studio" in nome:
+            return False
+        if nome.startswith("robloxplayer"):
+            return True
+        tamanho = _user32.GetWindowTextLengthW(hwnd)
+        buffer = ctypes.create_unicode_buffer(tamanho + 1)
+        _user32.GetWindowTextW(hwnd, buffer, tamanho + 1)
+        return buffer.value == "Roblox"
+else:
+    def roblox_em_foco():
+        return True
+
+
+def abrir_captura():
+    """Abre a captura de tela: mss.MSS nas versoes novas da biblioteca, mss.mss nas antigas
+    (o mss.mss esta marcado para ser removido)."""
+    import mss
+    fabrica = getattr(mss, "MSS", None) or mss.mss
+    return fabrica()
+
+
+# ----------------------------------------------------------------------------
 # Reconhecimento das letras
 # ----------------------------------------------------------------------------
 def normalize(mask):
@@ -296,12 +359,11 @@ def wait_hotkeys(state):
 
 
 def mode_learn(letter, args):
-    import mss
     letter = letter.upper()
     print(f"Aprendendo a letra {letter}. Faca aparecer um QTE com a letra {letter} destacada...")
     print("(F7 para cancelar)")
     state = {"paused": False}
-    with mss.mss() as sct:
+    with abrir_captura() as sct:
         mon = sct.monitors[args.monitor]
         roi = roi_of(mon)
         scale = mon["height"] / 1080
@@ -324,11 +386,10 @@ def mode_learn(letter, args):
 
 
 def mode_run(args):
-    import mss
     templates = load_templates()
     print("Letras conhecidas:", ", ".join(sorted(templates)))
     print("F6 = pausar/continuar | F7 = sair")
-    print("Deixe o Roblox em foco. Esperando QTE...")
+    print("Deixe o Roblox em foco (com outra janela na frente, nenhuma tecla e apertada). Esperando QTE...")
     state = {"paused": False}
     blocked = []   # [(x, y, hora)] letras ja apertadas que ainda estao acesas
     seen = {}      # confirmacao por posicao: chave -> contagem de frames
@@ -339,7 +400,7 @@ def mode_run(args):
     def near(a, b, d=30):
         return abs(a[0] - b[0]) + abs(a[1] - b[1]) <= d
 
-    with mss.mss() as sct:
+    with abrir_captura() as sct:
         mon = sct.monitors[args.monitor]
         roi = roi_of(mon)
         scale = mon["height"] / 1080
@@ -381,6 +442,13 @@ def mode_run(args):
 
             if args.atraso > 0:
                 time.sleep(max(0.0, args.atraso + random.uniform(-0.01, 0.015)))
+            if not roblox_em_foco():
+                if not state.get("aviso_foco"):
+                    print("Roblox nao esta na frente: nenhuma tecla apertada ate voce voltar para o Roblox.")
+                    state["aviso_foco"] = True
+                seen = {}
+                continue
+            state["aviso_foco"] = False
             press_key(letter.lower(), hold=random.uniform(0.025, 0.045))
             pressed += 1
             print(f"[{pressed}] apertou {letter}  (confianca {score:.2f})")
