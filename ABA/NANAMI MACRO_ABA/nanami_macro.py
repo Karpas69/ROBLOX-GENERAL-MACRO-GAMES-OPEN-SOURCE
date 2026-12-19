@@ -1,5 +1,5 @@
 """
-Nanami Timing Bar Macro for Anime Battle Arena (Roblox), ping-aware version (v1.1, beta).
+Nanami Timing Bar Macro for Anime Battle Arena (Roblox), ping-aware version (v1.3, beta).
 
 What it does
     After some moves, a white bar with a red mark appears on the other player and a black line
@@ -63,7 +63,7 @@ except ImportError as missing:
 pydirectinput.PAUSE = 0
 pydirectinput.FAILSAFE = False
 
-VERSION = "1.1"
+VERSION = "1.3"
 
 # =============================================================================
 # SETTINGS (safe to tweak)
@@ -92,28 +92,54 @@ WHITE_MIN = 220  # the white bar
 TOPHAT_MIN = 12  # far bars are blurred: a thin line this much brighter than around it also counts as white
 TOPHAT_SIZE = 0.009  # share of the window height: bright areas wider than this are not thin lines
 NEAR_WHITE_MIN = 212  # the bar next to the red mark, blurred when far
-DARK_MAX = 70  # the black line
 ROI_HALF = 0.30  # the bar is measured in a square of this half-size (share of the height) around its red mark
 SMALL_WINDOW = 0.06  # first, a quick look for a bright line through the red mark in this half-size
 STRIP_HALF = 0.08  # then the bar is measured in a straight strip this wide on each side (share of the height)
 BAR_MIN_PX = 30  # shortest bar in pixels (the bar is about 0.25 of the height near the target, smaller far away)
-MAX_RED_CANDIDATES = 6
+RAY_ANGLES = np.radians(np.arange(0.0, 180.0, 1.0))  # directions, 1 degree apart, for the search across the red mark
+RAY_TURN_MAX = 25  # degrees: the bar crosses its red mark about at a right angle (the 3D view tilts it a bit)
+RAY_MARK_ELONGATION = 1.6  # the red mark is at least this much longer than wide
+RAY_REACH_MAX = 80  # pixels walked from the red mark on each side
+RAY_GAP_MAX = 6  # pixels without line that still continue it (the red mark and the black line)
+RAY_SIDE_PX = 6.0  # a line pixel must not be bright this far on both sides (a bright area is not a line)
+RAY_MIN_PX = 24  # line pixels needed along the best direction, both sides together
+_RAY_CACHE: dict = {}
+MAX_RED_CANDIDATES = 8  # red marks examined per screen picture (red_candidates says in which order)
+HINT_RADIUS = 0.08  # share of the height: red marks this close to where the bar was are examined first
 MIN_TICKS = 5  # white ticks across the bar (the real bar has about 10, one every 0.10 of its length)
-TICK_SPACING = (0.06, 0.14)  # accepted tick spacing, share of the bar length
+TICK_SPACING = (0.035, 0.14)  # accepted tick spacing, share of the white line (it can run into other white things)
 TICK_OFFSET = 0.02  # ticks stick out about 0.033 of the bar length on each side; the bar itself about 0.01
-BLACK_OFFSETS = (-0.07, -0.04, 0.0, 0.04, 0.07)  # the black line sticks out about 0.09 on each side
+BLACK_SIDES = (0.06, 0.08)  # the black line sticks out about 0.09 of the bar on each side: it is looked for
+# beyond the red mark (0.04, drawn over the black line) and beyond the ticks (0.033)
+BLACK_MAX_WIDTH = 0.045  # the black line is thin (about 0.012 of the bar): wider dark things are behind the bar
+BLACK_SIDE_MAX = 95  # the black line above and below the bar (blurred far away: up to about 80)
+BLACK_ON_BAR_MAX = 125  # the black line on the white bar (a thin blurred line only greys it)
+RULER_AGREE = 1.15  # three looks in a row whose rulers agree this well replace a misread first ruler
 MAX_RED_SHARE = 0.06  # red around a real bar is only its mark (about 0.01); "PRESS G" is mostly red
+BAR_TICK_STEPS = 10  # the bar is 10 tick spacings long and its red mark sits on a tick (0.3 or 0.7 of it)
+RULER_JUMP = 1.35  # a look whose ruler differs more than this from the bar's misread the ticks: ignored
+MAX_JUMP = 0.06  # bar lengths the black line may seem to move between two looks, plus MAX_LINE_SPEED per second
+MAX_LINE_SPEED = 2.0  # (looks can be missing for a while when the bar spins in over other things)
+LAST_CHANCE_S = 0.15  # after the last look, the black line's place is guessed from its speed for this long:
+# the bar often vanishes for a moment right when the black line covers the red mark
+LAST_CHANCE_LEFT = 0.035  # ... when the black line was this close to the mark (it crawls over the mark slowly)
 
 # TIMING (measured: the black line comes fast, then creeps into the red mark)
-ALIGN_TOL = 0.02  # share of the bar: the black line touches the red mark (your hits were at 0.011-0.02)
+ALIGN_TOL = 0.011  # share of the bar still to go when the click lands (hits: -0.02 to 0.025, early misses: 0.03+)
 CREEP_SPEED = 0.12  # bar lengths per second of the black line in its slow last part
-MISSED_BY = 0.02  # no click when the black line already passed the red mark by more than this
+MISSED_BY = 0.005  # no click when the black line already passed the red mark by more than this
+APPROACH_WINDOW_S = 0.5  # the black line must have come MIN_APPROACH closer within this time before a click:
+MIN_APPROACH = 0.015  # a bar frozen after a click is never clicked (frozen, it moves less than 0.005)
 FIT_MIN_SAMPLES = 3
 BAR_GONE_S = 0.30
 BAR_STALE_S = 0.15  # never click when the bar was not seen for this long
 BLACKOUT_MAX = 40  # a hit turns the screen almost black for ~0.15 s (brightness about 8, normal about 180)
 RESULT_WAIT_S = 0.60  # a click is a miss when no black screen comes within this time
 MAX_DEBUG_IMAGES = 80
+MAX_REFUSED_IMAGES = 20  # pictures of red marks that were not a bar (the rest is kept for the bars)
+STATIC_S = 3.0  # a red mark seen in the same spot this long without a break is part of the screen, not a bar
+STATIC_GAP_S = 0.35  # (a break this long starts the count again: two bars in the same spot have longer breaks)
+STATIC_CELL_PX = 6
 
 SPIN_WINDOW_S = 0.003
 SLOW_LOOP_WARNING_MS = 60.0
@@ -504,13 +530,18 @@ def save_config(path: str, data: dict) -> None:
 # =============================================================================
 @dataclass
 class BarReading:
-    t_red: float  # red mark position along the bar (0 = one end, 1 = the other)
-    t_black: float | None  # black line position (longest dark crossing), None if not seen
-    blacks: list  # every black-line position found on the bar
-    length: float  # bar length in pixels
-    center: tuple  # middle of the bar on the screen picture (x, y)
+    t_red: float  # red mark position along the white line (0 = one end, 1 = the other)
+    t_black: float | None  # black line position on the white line (longest dark crossing), None if not seen
+    blacks: list  # every black-line position found on the white line
+    length: float  # white line length in pixels (it can run into other white things next to the bar)
+    center: tuple  # middle of the white line on the screen picture (x, y)
     ticks: int = 0
     box: tuple = (0, 0, 1, 1)  # area of the screen picture around the bar (x0, y0, x1, y1)
+    ruler: float = 0.0  # the bar's real length in pixels: BAR_TICK_STEPS tick spacings
+    offsets: list = field(default_factory=list)  # every black line position from the red mark, in rulers
+    offset: float | None = None  # the longest black line's position from the red mark, in rulers
+    axis: tuple = (1.0, 0.0)  # direction of the bar on the screen (positive offsets are on this side)
+    mark: tuple = (0.0, 0.0)  # the red mark on the screen picture (x, y)
 
 
 def color_mask(image, low, high):
@@ -523,12 +554,15 @@ RED_LOW, RED_HIGH = (0, 0, RED_MIN + 1), (RED_MAX_OTHER - 1, RED_MAX_OTHER - 1, 
 WHITE_LOW, WHITE_HIGH = (WHITE_MIN + 1,) * 3, (255, 255, 255)
 
 
-def red_candidates(frame) -> list:
-    """Small pure-red marks with white right next to them (the mark sits on the white bar)."""
+def red_candidates(frame, hint=None) -> list:
+    """Small pure-red marks with white right next to them (the mark sits on the white bar), as (x, y, long side
+    angle or None). The screen has many red things bigger than a far bar's mark (buttons, damage numbers), so the
+    order is: marks near hint (where the bar was last seen), then long thin marks, then the rest, biggest first.
+    hint = (x, y, angle of the mark's long side or None) of the bar being followed."""
     mask = color_mask(frame, RED_LOW, RED_HIGH)
     if cv2.countNonZero(mask) == 0:
         return []
-    count, _labels, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
     height, width = frame.shape[:2]
     limit = RED_MARK_MAX * height
     found = []
@@ -543,9 +577,39 @@ def red_candidates(frame) -> list:
             continue
         if cv2.countNonZero(color_mask(box, RED_LOW, RED_HIGH)) > 2.5 * area:
             continue  # a piece of a big red panel, not a small mark
-        found.append((float(centers[index][0]), float(centers[index][1]), area))
-    found.sort(key=lambda item: -item[2])
-    return [(x, y) for x, y, _area in found[:MAX_RED_CANDIDATES]]
+        found.append((float(centers[index][0]), float(centers[index][1]), area, index, (x, y, w, h)))
+    marks = []
+    for cx, cy, area, index, (x, y, w, h) in found:
+        ys, xs = np.nonzero(labels[y: y + h, x: x + w] == index)
+        marks.append((cx, cy, area, mark_axis(xs, ys)))
+    near_px = HINT_RADIUS * height
+
+    def order(item):
+        cx, cy, area, axis = item
+        if hint is not None:
+            distance = float(np.hypot(cx - hint[0], cy - hint[1]))
+            if distance < near_px:
+                return (0, distance)
+        return (1 if axis is not None else 2, -area)
+
+    marks.sort(key=order)
+    chosen = [(cx, cy, axis) for cx, cy, _area, axis in marks[:MAX_RED_CANDIDATES]]
+    if hint is not None and not any(np.hypot(cx - hint[0], cy - hint[1]) <= 4.0 for cx, cy, _axis in chosen):
+        # the black line is drawn over the red mark and can hide it: look where the mark was anyway (the ticks
+        # then say exactly where the mark is)
+        chosen.insert(0, (float(hint[0]), float(hint[1]), hint[2] if len(hint) > 2 else None))
+    return chosen
+
+
+def mark_axis(xs, ys):
+    """Angle (radians) of the long side of a red mark from its pixels, or None when it is not long and thin.
+    The real mark is a small rectangle standing across the bar (about 3 times longer than wide)."""
+    if len(xs) < 4:
+        return None
+    values, vectors = np.linalg.eigh(np.cov(np.stack([xs, ys]).astype(np.float64)))
+    if values[1] < RAY_MARK_ELONGATION ** 2 * max(values[0], 1.0 / 12.0):
+        return None
+    return float(np.arctan2(vectors[1, 1], vectors[0, 1]))
 
 
 def _sample(roi, along, normal, offset):
@@ -591,6 +655,61 @@ def bar_direction(mask, center):
     if smooth[peak] < max(12.0, 3.0 * float(np.median(smooth))):
         return None
     return float(np.radians(peak))
+
+
+def _ray_offsets(reach: int):
+    """Pixel offsets of the rays from a red mark, as [angle, side, across, step] (x and y), cached per reach."""
+    cached = _RAY_CACHE.get(reach)
+    if cached is None:
+        steps = np.arange(1, reach + 1, dtype=np.float64)[None, None, None, :]
+        cos = np.cos(RAY_ANGLES)[:, None, None, None]
+        sin = np.sin(RAY_ANGLES)[:, None, None, None]
+        side = np.array([1.0, -1.0])[None, :, None, None]
+        across = np.array([-RAY_SIDE_PX, -1.0, 0.0, 1.0, RAY_SIDE_PX])[None, None, :, None]
+        cached = (side * cos * steps - sin * across, side * sin * steps + cos * across)
+        _RAY_CACHE[reach] = cached
+    return cached
+
+
+def bar_direction_rays(mask, center, mark, picture):
+    """Angle (radians) of the bar through the red mark at center, or None. Used when the angle histogram finds
+    no clear peak, which happens with far bars on busy backgrounds (text, floor tiles). The bar is a thin
+    bright line crossing its long thin red mark (mark = angle of the mark's long side): walk out from the mark
+    along the directions across it, on both sides, counting the pixels that are bright on the line but not on
+    both sides of it (a big bright area is not a line), until a gap. The direction with the longest line wins."""
+    height, width = mask.shape[:2]
+    if cv2.countNonZero(color_mask(picture, RED_LOW, RED_HIGH)) > MAX_RED_SHARE * height * width:
+        return None  # a red panel ("PRESS G"), not a bar with only its small mark
+    reach = int(max(8, min(RAY_REACH_MAX, max(height, width) // 2)))
+    across_mark = int(round(np.degrees(mark) + 90.0))
+    turns = np.arange(-RAY_TURN_MAX, RAY_TURN_MAX + 1)
+    rows = (across_mark + turns) % len(RAY_ANGLES)
+    dx, dy = _ray_offsets(reach)
+    xs = np.rint(center[0] + dx[rows]).astype(np.intp)
+    ys = np.rint(center[1] + dy[rows]).astype(np.intp)
+    inside = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+    lit = inside & (mask[np.clip(ys, 0, height - 1), np.clip(xs, 0, width - 1)] > 0)
+    line = lit[:, :, 1:4, :].any(axis=2) & ~(lit[:, :, 0, :] & lit[:, :, 4, :])
+    # each ray ends where more than RAY_GAP_MAX steps in a row have no line (the red mark and the black
+    # line in the middle are shorter gaps than that)
+    run_gap = RAY_GAP_MAX + 1
+    dark = np.cumsum(~line, axis=2, dtype=np.int32)
+    dark = np.concatenate([np.zeros(line.shape[:2] + (1,), np.int32), dark], axis=2)
+    gap_found = (dark[:, :, run_gap:] - dark[:, :, :-run_gap]) >= run_gap
+    first_gap = np.where(gap_found.any(axis=2), gap_found.argmax(axis=2), reach)
+    counted = np.cumsum(line, axis=2, dtype=np.int32)
+    before = np.take_along_axis(counted, np.clip(first_gap - 1, 0, reach - 1)[:, :, None], axis=2)[:, :, 0]
+    score = np.where(first_gap > 0, before, 0).sum(axis=1).astype(np.float64)
+    best = int(np.argmax(score))
+    if score[best] < RAY_MIN_PX:
+        return None
+    # thick bars light up a few neighbouring angles: take the middle of that plateau
+    low = high = 0
+    while best - low - 1 >= 0 and score[best - low - 1] >= 0.95 * score[best]:
+        low += 1
+    while best + high + 1 < len(score) and score[best + high + 1] >= 0.95 * score[best]:
+        high += 1
+    return float(np.radians(across_mark + turns[best] + (high - low) / 2.0))
 
 
 def _mask_at(mask, along, normal, offset):
@@ -639,6 +758,42 @@ def _white_run(mask, center, unit, normal, reach: int, gap_max: int):
     return float(start), float(end), steps, along, white
 
 
+def tick_grid(centers, length):
+    """(spacing, red mark position, ticks on the grid) of the ticks around a red mark at 0, or None.
+    The bar's ticks sit at whole numbers of spacings from its mark. The spacing chosen is the one that puts the most
+    ticks on its grid while leaving few of the grid's places empty (half the spacing fits every tick too, but leaves
+    every other place empty), so extra marks (the black line) and missing ticks (hidden by the mark) do not change
+    it. A straight line through the ticks on the grid then gives the exact spacing and the mark's exact place."""
+    ticks = np.asarray(centers, np.float64)
+    useful = np.abs(ticks[np.abs(ticks) >= 2.0])
+    if len(useful) < 3:
+        return None
+    low = max(3.0, TICK_SPACING[0] * length)
+    high = max(low + 1.0, 0.25 * length)
+    candidates = (useful[:, None] / np.arange(1, 13, dtype=np.float64)[None, :]).ravel()
+    candidates = np.unique(np.round(candidates[(candidates >= low) & (candidates <= high)], 1))
+    if len(candidates) == 0:
+        return None
+    steps = np.round(ticks[None, :] / candidates[:, None])
+    tolerance = np.maximum(1.0, 0.15 * candidates)[:, None]
+    on = (np.abs(ticks[None, :] - steps * candidates[:, None]) <= tolerance) & (steps != 0)
+    matches = on.sum(axis=1)
+    lowest = np.where(on, steps, np.inf).min(axis=1)
+    highest = np.where(on, steps, -np.inf).max(axis=1)
+    spread = np.where(matches > 0, highest - lowest + 1 - ((lowest <= 0) & (highest >= 0)), 0)
+    score = np.where(matches >= 3, matches - 0.5 * np.maximum(spread - matches, 0), -np.inf)
+    if not np.isfinite(score.max()):
+        return None
+    best = int(np.flatnonzero(score == score.max())[-1])  # ties: the longest spacing
+    spacing, red_at = float(candidates[best]), 0.0
+    chosen = on[best]
+    if np.ptp(steps[best][chosen]) >= 2:
+        slope, intercept = np.polyfit(steps[best][chosen], ticks[chosen], 1)
+        if slope > 0:
+            spacing, red_at = float(slope), float(intercept)
+    return spacing, red_at, int(np.count_nonzero(chosen))
+
+
 def straight_strip(frame, center, angle: float, reach: int, half_width: int):
     """A straight picture of the line through center at this angle: x goes along the line (center at
     x = reach), y goes across it (center at y = half_width)."""
@@ -653,7 +808,8 @@ def straight_strip(frame, center, angle: float, reach: int, half_width: int):
 def bar_at(frame, red_xy, bright=None):
     """(the white bar through this red mark, None) or (None, why it is not a bar)."""
     height, width = frame.shape[:2]
-    cx, cy = red_xy
+    cx, cy = red_xy[0], red_xy[1]
+    mark = red_xy[2] if len(red_xy) > 2 else None
     gap_max = max(4, int(0.015 * height))
     # Stage 1 (cheap): is there a bright line through the red mark, and in which direction?
     small = max(24, int(SMALL_WINDOW * height))
@@ -661,6 +817,8 @@ def bar_at(frame, red_xy, bright=None):
     sx1, sy1 = min(width, int(cx) + small + 1), min(height, int(cy) + small + 1)
     near = bright[sy0:sy1, sx0:sx1] if bright is not None else bright_mask(frame[sy0:sy1, sx0:sx1], height)
     angle = bar_direction(near, (cx - sx0, cy - sy0))
+    if angle is None and mark is not None:  # far bars on busy backgrounds: walk across the red mark instead
+        angle = bar_direction_rays(near, (cx - sx0, cy - sy0), mark, frame[sy0:sy1, sx0:sx1])
     if angle is None:
         return None, "no white line through the red mark"
     # Stage 2: a straight strip along that direction; the bar becomes horizontal in it
@@ -715,9 +873,23 @@ def bar_at(frame, red_xy, bright=None):
     centers_ = [(bar_steps[a] + bar_steps[b]) / 2.0 for a, b in tick_runs]
     if len(centers_) < MIN_TICKS:
         return None, f"only {len(centers_)} ticks"
-    spacing = float(np.median(np.diff(centers_))) / length
+    grid = tick_grid(centers_, length)
+    if grid is None:
+        return None, "ticks not evenly spaced"
+    spacing_px, red_at, on_grid = grid
+    spacing = spacing_px / length
     if not TICK_SPACING[0] <= spacing <= TICK_SPACING[1]:
         return None, f"ticks every {spacing:.2f} of the line"
+    # The ticks are the bar's ruler: the bar is BAR_TICK_STEPS spacings long whatever white is around it
+    ruler = BAR_TICK_STEPS * spacing_px
+    if abs(red_at) > max(1.5, 0.3 * spacing_px):
+        return None, "red mark not on a tick"
+    # the bar's own ticks are evenly spaced around the mark (text and stripes are not); white things past the
+    # bar's ends can add a few more, so only the ticks within the bar's length count
+    tick_at = np.array(centers_, np.float64)
+    within = int(np.count_nonzero(np.abs(tick_at - red_at) <= 0.75 * ruler))
+    if on_grid < MIN_TICKS or on_grid < 0.7 * within:
+        return None, f"ticks not evenly spaced ({on_grid} of {within})"
     # Red around the bar: a real bar has only its small mark
     reds, total = 0, 0
     band = min(strip_half, max(2, int(round(0.10 * length))))
@@ -729,20 +901,33 @@ def bar_at(frame, red_xy, bright=None):
         total += int(np.count_nonzero(inside))
     if total and reds / total > MAX_RED_SHARE:
         return None, f"too much red around ({reds / total:.2f})"
-    # The black line crosses the bar: dark pixels on the bar and on both sides of it
-    hits = np.zeros(len(bar_steps), int)
-    for fraction in BLACK_OFFSETS:
-        k = fraction * length
-        k = 0 if fraction == 0 else (int(round(k)) or (1 if k > 0 else -1))
-        inside, pixels = _sample(roi, bar_along, normal, k)
-        hits += (inside & (pixels.max(axis=1) < DARK_MAX)).astype(int)
-    dark_runs = _runs(hits >= len(BLACK_OFFSETS) - 1)
-    blacks = [float(((bar_steps[a] + bar_steps[b]) / 2.0 - start) / length) for a, b in dark_runs]
-    t_black = None
+    # The black line crosses the bar: dark above and below the bar (beyond the red mark and the ticks) and dark on
+    # the bar itself too, or red where the red mark is drawn over it. Dark things behind the bar never darken the
+    # bar, and they are wider than the thin black line.
+    scale = ruler if 0.6 * length <= ruler <= 1.6 * length else length
+    sides = np.zeros(len(bar_steps), int)
+    for fraction in BLACK_SIDES:
+        for sign in (-1, 1):
+            inside, pixels = _sample(roi, bar_along, normal, sign * max(1, int(round(fraction * scale))))
+            sides += (inside & (pixels.max(axis=1) < BLACK_SIDE_MAX)).astype(int)
+    inside, pixels = _sample(roi, bar_along, normal, 0)
+    pixels = pixels.astype(np.int16)
+    on_bar = pixels.max(axis=1) < BLACK_ON_BAR_MAX
+    on_mark = np.abs(bar_steps - red_at) <= 0.045 * scale
+    reddish = (pixels[:, 2] >= 90) & (pixels[:, 2] * 2 >= 3 * np.maximum(pixels[:, 1], pixels[:, 0]))
+    on_bar |= on_mark & reddish
+    widest = max(4.0, BLACK_MAX_WIDTH * scale)
+    dark_runs = [(a, b) for a, b in _runs(inside & on_bar & (sides >= 2 * len(BLACK_SIDES) - 1))
+                 if bar_steps[b] - bar_steps[a] + 1.0 <= widest]
+    middles = [(bar_steps[a] + bar_steps[b]) / 2.0 for a, b in dark_runs]
+    blacks = [float((middle_ - start) / length) for middle_ in middles]
+    offsets = [float((middle_ - red_at) / ruler) for middle_ in middles]
+    t_black = offset = None
     if dark_runs:
-        a, b = max(dark_runs, key=lambda item: item[1] - item[0])
-        t_black = float(((bar_steps[a] + bar_steps[b]) / 2.0 - start) / length)
+        longest = max(range(len(dark_runs)), key=lambda index: dark_runs[index][1] - dark_runs[index][0])
+        t_black, offset = blacks[longest], offsets[longest]
     world_unit = np.array([np.cos(angle), np.sin(angle)])
+    mark_xy = world + world_unit * red_at
     middle = world + world_unit * (start + end) / 2.0
     corners = [world + world_unit * start, world + world_unit * end]
     pad = int(0.15 * length) + 6
@@ -753,14 +938,16 @@ def bar_at(frame, red_xy, bright=None):
         min(height, int(max(c[1] for c in corners)) + pad),
     )
     reading = BarReading(float(t_red), t_black, blacks, float(length), (float(middle[0]), float(middle[1])),
-                         len(centers_), box)
+                         len(centers_), box, float(ruler), offsets, offset,
+                         (float(world_unit[0]), float(world_unit[1])), (float(mark_xy[0]), float(mark_xy[1])))
     return reading, None
 
 
-def read_bars(frame, rejected=None) -> list:
-    """Every bar found on this screen picture (BGR or BGRA). Red marks that are not on a bar go to rejected."""
+def read_bars(frame, rejected=None, hint=None) -> list:
+    """Every bar found on this screen picture (BGR or BGRA). Red marks that are not on a bar go to rejected.
+    hint = where the bar's red mark was last seen (its red marks are examined first)."""
     readings = []
-    for red in red_candidates(frame):
+    for red in red_candidates(frame, hint):
         reading, why = bar_at(frame, red)
         if reading is not None:
             if all(np.hypot(reading.center[0] - other.center[0], reading.center[1] - other.center[1]) > 5 for other in readings):
@@ -778,7 +965,8 @@ def is_blackout(frame) -> bool:
 # =============================================================================
 # Logs (debug_bar folder)
 # =============================================================================
-CSV_FIELDS = ["time_s", "event", "bar", "length", "t_red", "t_black", "left", "lead_ms", "ping_range", "loop_ms", "detail"]
+CSV_FIELDS = ["time_s", "event", "bar", "length", "ruler", "t_red", "offset", "left", "lead_ms", "ping_range", "loop_ms",
+              "detail"]
 _SESSION_PATTERN = re.compile(r"^(play|observe)_(\d{8}_\d{6})")
 
 
@@ -876,9 +1064,13 @@ class Bar:
     first_seen: float
     last_seen: float
     length: float
-    center: tuple
-    reds: list = field(default_factory=list)
-    samples: list = field(default_factory=list)  # (time, black position)
+    center: tuple  # the red mark on the screen at the last look
+    ruler: float = 0.0  # the bar's real length in pixels, measured with its ticks (smoothed)
+    axis: tuple | None = None  # direction of the bar on the screen at the last look (keeps the same side positive)
+    reds: list = field(default_factory=list)  # red mark position on the white line at each look (logs only)
+    samples: list = field(default_factory=list)  # (time, black line position from the red mark, in bar lengths)
+    not_moving_logged: bool = False
+    odd_rulers: list = field(default_factory=list)  # rulers of the looks in a row that did not match the bar's
     decided: bool = False
     press_at: float | None = None
     left_at_click: float | None = None
@@ -891,11 +1083,12 @@ class Bar:
 
     @property
     def red(self) -> float:
-        return float(np.median(self.reds[-7:]))
+        return float(np.median(self.reds[-7:])) if self.reds else 0.0
 
     def direction(self) -> float:
+        """+1 when the black line comes from the negative side of the red mark, -1 from the positive side."""
         first = float(np.median([x for _t, x in self.samples[:3]]))
-        return 1.0 if self.red >= first else -1.0
+        return 1.0 if first <= 0.0 else -1.0
 
     def left_at(self, when: float):
         """Share of the bar the black line still had to go at this moment (from the recorded positions)."""
@@ -903,8 +1096,7 @@ class Bar:
             return None
         times = [t for t, _x in self.samples]
         places = [x for _t, x in self.samples]
-        black = float(np.interp(when, times, places))
-        return self.direction() * (self.red - black)
+        return -self.direction() * float(np.interp(when, times, places))
 
 
 class LeftMouseSender:
@@ -949,7 +1141,8 @@ class App:
         self.finished = []
         self.loop_ema = None
         self.loop_times = []
-        self.counters = {"bars": 0, "clicked": 0, "skipped": 0, "passed": 0, "hits": 0, "misses": 0, "blackouts": 0}
+        self.counters = {"bars": 0, "clicked": 0, "skipped": 0, "passed": 0, "not_moving": 0, "hits": 0, "misses": 0,
+                         "blackouts": 0}
         self.skip_reasons = collections.Counter()
         self.reject_reasons = collections.Counter()
         self.user_clicks = []
@@ -959,6 +1152,8 @@ class App:
         self._was_dark = False
         self._next_id = 0
         self._next_reject_picture = 0.0
+        self._refused_pictures = 0
+        self._mark_cells = {}  # screen cell -> (first seen, last seen) of the red marks examined there
         self._region = None
         self._source = "not started"
         self._frame_size = (0, 0)
@@ -995,109 +1190,199 @@ class App:
         if dark:
             return
         rejected = []
-        readings = read_bars(frame, rejected)
+        bar = self.active
+        # the red marks next to the bar come first while its black line is being followed
+        following = bar is not None and bar.samples and t_cap - bar.samples[-1][0] <= BAR_GONE_S
+        hint = None
+        if following:
+            across = None if bar.axis is None else float(np.arctan2(bar.axis[1], bar.axis[0]) + np.pi / 2.0)
+            hint = (bar.center[0], bar.center[1], across)
+        readings = read_bars(frame, rejected, hint)
         for _red, why in rejected:
             self.reject_reasons[why] += 1
         if rejected and not readings and t_cap >= self._next_reject_picture:
             self._next_reject_picture = t_cap + 0.5
             red, why = rejected[0]
-            half = int(0.2 * frame.shape[0])
-            box = (max(0, int(red[0]) - half), max(0, int(red[1]) - half),
-                   min(frame.shape[1], int(red[0]) + half), min(frame.shape[0], int(red[1]) + half))
-            stamp = f"{t_cap - self.start_time:07.2f}"
-            self.logger.save_image(f"refused_{stamp}.jpg", crop_picture(frame, box, f"refused: {why}", [(red[0], red[1], (255, 0, 255))]))
+            # pictures only of red marks shaped like the bar's (long and thin), and not too many of them
+            marks = [item for item in rejected if len(item[0]) > 2 and item[0][2] is not None]
+            if marks and self._refused_pictures < MAX_REFUSED_IMAGES:
+                red, why = marks[0]
+                half = int(0.2 * frame.shape[0])
+                box = (max(0, int(red[0]) - half), max(0, int(red[1]) - half),
+                       min(frame.shape[1], int(red[0]) + half), min(frame.shape[0], int(red[1]) + half))
+                stamp = f"{t_cap - self.start_time:07.2f}"
+                if self.logger.save_image(f"refused_{stamp}.jpg", crop_picture(frame, box, f"refused: {why}",
+                                                                              [(red[0], red[1], (255, 0, 255))])):
+                    self._refused_pictures += 1
             self.logger.row(t_cap, "refused", detail=why)
+        self._note_marks([red[:2] for red, _why in rejected] + [reading.mark for reading in readings], t_cap)
+        readings = [reading for reading in readings if not self._is_static(reading.mark, t_cap)]
         self.process_readings(readings, t_cap, now, frame)
+
+    def _note_marks(self, places, t_cap: float) -> None:
+        """Remembers since when a red mark has been in each spot of the screen."""
+        for x, y in places:
+            cell = (int(x // STATIC_CELL_PX), int(y // STATIC_CELL_PX))
+            first, last = self._mark_cells.get(cell, (t_cap, t_cap))
+            if t_cap - last > STATIC_GAP_S:
+                first = t_cap
+            self._mark_cells[cell] = (first, t_cap)
+        if len(self._mark_cells) > 4000:
+            self._mark_cells = {cell: seen for cell, seen in self._mark_cells.items() if t_cap - seen[1] <= 1.0}
+
+    def _is_static(self, place, t_cap: float) -> bool:
+        """True for a spot where a red mark has been for STATIC_S without a break (part of the screen)."""
+        cx, cy = int(place[0] // STATIC_CELL_PX), int(place[1] // STATIC_CELL_PX)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                seen = self._mark_cells.get((cx + dx, cy + dy))
+                if seen and t_cap - seen[1] <= STATIC_GAP_S and seen[1] - seen[0] >= STATIC_S:
+                    return True
+        return False
 
     def process_readings(self, readings, t_cap: float, now=None, frame=None) -> None:
         if now is None:
             now = self.clock()
         self._take_user_input(t_cap)
-        bar = self.active
-        reading = self._pick(readings, bar)
+        reading = self._pick(readings, self.active)
+        bar = self.active  # _pick may have closed a stale bar for a new one
         if reading is None:
-            if bar is not None and t_cap - bar.last_seen > BAR_GONE_S:
-                self._finish(bar, t_cap)
+            if bar is not None:
+                self._decide(bar, t_cap, now, guessed=True)
+                if t_cap - bar.last_seen > BAR_GONE_S:
+                    self._finish(bar, t_cap)
             return
         if bar is None:
             self._next_id += 1
-            bar = Bar(self._next_id, t_cap, t_cap, reading.length, reading.center)
+            bar = Bar(self._next_id, t_cap, t_cap, reading.length, reading.mark)
             self.active = bar
             self.counters["bars"] += 1
-            self.logger.row(t_cap, "bar", bar, length=reading.length, t_red=reading.t_red, detail=f"ticks={reading.ticks}")
-        t_red, blacks = reading.t_red, list(reading.blacks)
-        if bar.reds and abs((1.0 - t_red) - bar.red) < abs(t_red - bar.red):
-            t_red = 1.0 - t_red  # the same bar seen from its other end
-            blacks = [1.0 - x for x in blacks]
-        if len(bar.reds) >= 3 and abs(t_red - bar.red) > 0.08:
-            bar.outliers += 1
-            return
-        bar.reds.append(t_red)
+            self.logger.row(t_cap, "bar", bar, length=reading.length, ruler=reading.ruler, t_red=reading.t_red,
+                            detail=f"ticks={reading.ticks}")
+            if frame is not None:
+                self.logger.save_image(f"bar{bar.bid:03d}_seen.jpg",
+                                       crop_picture(frame, reading.box, f"bar #{bar.bid} seen | {reading.ruler:.0f}px"))
+        offsets, offset, axis = list(reading.offsets), reading.offset, reading.axis
+        if bar.axis is not None and axis[0] * bar.axis[0] + axis[1] * bar.axis[1] < 0.0:
+            # the same bar measured from its other end (directions are found modulo 180 degrees)
+            offsets = [-x for x in offsets]
+            offset = None if offset is None else -offset
+            axis = (-axis[0], -axis[1])
+        if bar.ruler and not 1.0 / RULER_JUMP <= reading.ruler / bar.ruler <= RULER_JUMP:
+            bar.outliers += 1  # the ticks were misread (something white and striped next to the bar)
+            bar.odd_rulers.append(reading.ruler)
+            last = bar.odd_rulers[-3:]
+            if len(last) == 3 and max(last) <= RULER_AGREE * min(last):
+                # three looks in a row agree with each other: the bar's own ruler was the misread one
+                new_ruler = float(np.median(last))
+                self.logger.row(t_cap, "ruler_reset", bar, ruler=new_ruler, detail=f"was {bar.ruler:.0f}px")
+                bar.samples = [(t, x * bar.ruler / new_ruler) for t, x in bar.samples]
+                bar.ruler = new_ruler
+                bar.odd_rulers.clear()
+            else:
+                self._decide(bar, t_cap, now, guessed=True)
+                return
+        bar.odd_rulers.clear()
+        bar.axis = axis
+        bar.ruler = reading.ruler if not bar.ruler else 0.6 * bar.ruler + 0.4 * reading.ruler
+        bar.reds.append(reading.t_red)
         bar.last_seen = t_cap
-        bar.length, bar.center = reading.length, reading.center
-        if blacks:
+        bar.length, bar.center = reading.length, reading.mark
+        if offsets:
             if bar.samples:
-                previous = bar.samples[-1][1]
-                black = min(blacks, key=lambda x: abs(x - previous))
-                if abs(black - previous) > 0.25:
+                previous_t, previous = bar.samples[-1]
+                black = min(offsets, key=lambda x: abs(x - previous))
+                if abs(black - previous) > MAX_JUMP + MAX_LINE_SPEED * (t_cap - previous_t):
                     black = None
             else:
-                black = blacks[0] if len(blacks) == 1 else (reading.t_black if reading.t_black is not None else blacks[0])
-                if t_red != reading.t_red and reading.t_black is not None:
-                    black = 1.0 - reading.t_black
+                black = offsets[0] if len(offsets) == 1 else (offset if offset is not None else offsets[0])
             if black is not None:
                 bar.samples.append((t_cap, black))
-                self.logger.row(t_cap, "look", bar, length=reading.length, t_red=bar.red, t_black=black,
-                                left=self._left(bar), loop_ms=self.loop_ema * 1000.0 if self.loop_ema else "")
-        self._decide(bar, t_cap, now, frame, reading)
+                self.logger.row(t_cap, "look", bar, length=reading.length, ruler=reading.ruler, t_red=reading.t_red,
+                                offset=black, left=self._left(bar),
+                                loop_ms=self.loop_ema * 1000.0 if self.loop_ema else "")
+                self._decide(bar, t_cap, now, frame, reading)
+                return
+        self._decide(bar, t_cap, now, guessed=True)  # the bar is there but not its black line
 
     def _left(self, bar: Bar):
         if len(bar.samples) < FIT_MIN_SAMPLES:
             return ""
-        return bar.direction() * (bar.red - bar.samples[-1][1])
+        return -bar.direction() * bar.samples[-1][1]
 
     def _pick(self, readings, bar):
         if not readings:
             return None
         if bar is None:
-            moving = [reading for reading in readings if reading.t_black is not None]
-            return max(moving or readings, key=lambda reading: reading.length)
-        limit = max(30.0, 0.6 * bar.length)
+            moving = [reading for reading in readings if reading.offset is not None]
+            return max(moving or readings, key=lambda reading: reading.ruler)
+        size = bar.ruler or bar.length
+        limit = max(30.0, 0.6 * size)
         near = [reading for reading in readings
-                if np.hypot(reading.center[0] - bar.center[0], reading.center[1] - bar.center[1]) < limit
-                and 0.5 < reading.length / bar.length < 2.0]
-        if near:
-            return min(near, key=lambda reading: np.hypot(reading.center[0] - bar.center[0], reading.center[1] - bar.center[1]))
+                if np.hypot(reading.mark[0] - bar.center[0], reading.mark[1] - bar.center[1]) < limit
+                and 0.5 < reading.ruler / size < 2.0]
         stale = not bar.samples or self.clock() - bar.samples[-1][0] > BAR_GONE_S
-        moving = [reading for reading in readings if reading.t_black is not None]
-        if stale and moving:
+        moving = [reading for reading in readings if reading.offset is not None and reading not in near]
+        if stale and moving and not any(reading.offset is not None for reading in near):
+            # a bar with a black line elsewhere beats one whose black line is not seen (often not a bar at all)
             self._finish(bar, bar.last_seen)
-            return max(moving, key=lambda reading: reading.length)
+            return max(moving, key=lambda reading: reading.ruler)
+        if near:
+            return min(near, key=lambda reading: np.hypot(reading.mark[0] - bar.center[0], reading.mark[1] - bar.center[1]))
         return None
 
-    def _decide(self, bar: Bar, t_cap: float, now: float, frame=None, reading=None) -> None:
+    def _guessed_left(self, bar: Bar, t_cap: float) -> float:
+        """What the black line has left to go now, at the speed of its last looks (it never speeds up at the end)."""
+        direction = bar.direction()
+        (before_t, before), (last_t, last) = bar.samples[-2], bar.samples[-1]
+        left = -direction * last
+        if last_t > before_t:
+            speed = direction * (last - before) / (last_t - before_t)  # the line slows down at the end: last speed
+            if speed > 0:
+                left -= speed * (t_cap - last_t)
+        return left
+
+    def _decide(self, bar: Bar, t_cap: float, now: float, frame=None, reading=None, guessed: bool = False) -> None:
         """The black line comes fast, then creeps into the red mark: click when what is left is what it
-        creeps during your ping (plus ALIGN_TOL)."""
+        creeps during your ping (plus ALIGN_TOL), and only while it is still coming closer. guessed = no look
+        this time: the black line's place comes from its speed (last chance when the bar vanishes at the mark)."""
         if bar.decided or len(bar.samples) < FIT_MIN_SAMPLES:
             return
-        left = bar.direction() * (bar.red - bar.samples[-1][1])
+        if guessed and t_cap - bar.samples[-1][0] > LAST_CHANCE_S:
+            return
+        direction = bar.direction()
+        measured = -direction * bar.samples[-1][1]
+        left = self._guessed_left(bar, t_cap) if guessed else measured
+        if guessed and (measured > LAST_CHANCE_LEFT or left < -LAST_CHANCE_LEFT):
+            return  # only when the line was already close; long gone past the mark is too late
         if left > self.trigger_left:
             return
-        bar.decided = True
-        if left < -MISSED_BY:
+        if left < -MISSED_BY and not guessed:
+            bar.decided = True
             self.counters["passed"] += 1
             self.logger.row(now, "passed", bar, left=left, detail="the black line passed the red mark before the macro saw it close")
             return
+        recent = [x for t, x in bar.samples if t >= bar.samples[-1][0] - APPROACH_WINDOW_S]
+        came_closer = -direction * recent[0] - measured
+        if came_closer < MIN_APPROACH:
+            if not bar.not_moving_logged:  # a bar frozen after a click, or one only seen at its very end
+                bar.not_moving_logged = True
+                self.counters["not_moving"] += 1
+                self.logger.row(now, "not_moving", bar, left=left,
+                                detail=f"the black line came only {came_closer:.3f} closer in {APPROACH_WINDOW_S:.1f} s")
+            return
+        bar.decided = True
         bar.press_at = now
         bar.left_at_click = left
         values = {"left": left, "lead_ms": self.lead_s * 1000.0, "ping_range": ping_range_label(self.ping_index)}
         if self.mode == "play":
             self.scheduler.schedule_press(bar.press_at, CLICK_KEY, bar)
-            self.logger.row(now, "scheduled", bar, detail=f"click at {left:.3f} of the bar to go", **values)
+            how = " (guessed: the bar vanished at the mark)" if guessed else ""
+            self.logger.row(now, "scheduled", bar, detail=f"click at {left:.3f} of the bar to go{how}", **values)
         else:
             self.logger.row(now, "would_click", bar, detail=f"at {left:.3f} of the bar to go", **values)
         if frame is not None and reading is not None:
-            label = f"bar #{bar.bid} {'click' if self.mode == 'play' else 'would click'} | left {left:.3f} | {reading.length:.0f}px"
+            label = f"bar #{bar.bid} {'click' if self.mode == 'play' else 'would click'} | left {left:.3f} | {reading.ruler:.0f}px"
             self.logger.save_image(f"bar{bar.bid:03d}_click.jpg", crop_picture(frame, reading.box, label))
 
     def _finish(self, bar: Bar, t_cap: float) -> None:
@@ -1109,9 +1394,10 @@ class App:
             if clicks:
                 bar.user_click_at = clicks[0]
         self.finished.append(bar)
-        detail = [f"looks={len(bar.samples)}", f"outliers={bar.outliers}", f"red={bar.red:.3f}", f"length={bar.length:.0f}"]
+        detail = [f"looks={len(bar.samples)}", f"outliers={bar.outliers}", f"ruler={bar.ruler:.0f}", f"red={bar.red:.3f}"]
         if bar.samples:
-            detail.append(f"black={bar.samples[0][1]:.2f}->{bar.samples[-1][1]:.2f}")
+            direction = bar.direction()
+            detail.append(f"left={-direction * bar.samples[0][1]:.2f}->{-direction * bar.samples[-1][1]:.2f}")
         self.logger.row(t_cap, "bar_end", bar, detail="; ".join(detail))
 
     def _on_click_event(self, event, key, bar: Bar, planned, actual, reason=None) -> None:
@@ -1156,7 +1442,7 @@ class App:
         who = "you" if self.mode == "observe" else "macro"
         where = "" if left is None else f", clicked with {left:.3f} of the bar to go"
         self.logger.row(t_cap, result, bar, left=left if left is not None else "", detail=f"{who}{where}")
-        print(f"[{result}] bar #{bar.bid} ({bar.length:.0f}px{where})")
+        print(f"[{result}] bar #{bar.bid} ({bar.ruler:.0f}px{where})")
 
     # ----------------------------------------------------------------- your own clicks (observe mode)
     def note_user_click(self, when: float) -> None:
@@ -1315,12 +1601,13 @@ class App:
         if self.loop_times:
             loops = np.array(self.loop_times) * 1000.0
             lines.append(f"Loop time: median {np.median(loops):.1f} ms, 95% under {np.percentile(loops, 95):.1f} ms")
-        sizes = [bar.length for bar in tracked]
+        sizes = [bar.ruler for bar in tracked]
         size_text = f" (length {min(sizes):.0f}-{max(sizes):.0f}px)" if sizes else ""
         lines.append(f"Bars followed: {len(tracked)}{size_text} | short sightings: {len(bars) - len(tracked)}")
         lines.append(f"Hits (black screen): {counters['hits']} | misses: {counters['misses']} | black screens in total: {counters['blackouts']}")
         if self.mode == "play":
-            lines.append(f"Clicks: {counters['clicked']} | not made: {counters['skipped']} | black line already past the mark: {counters['passed']}")
+            lines.append(f"Clicks: {counters['clicked']} | not made: {counters['skipped']} | black line already past the mark: "
+                         f"{counters['passed']} | black line not moving (frozen bar): {counters['not_moving']}")
             for reason, count in self.skip_reasons.most_common():
                 lines.append(f"   not made because {reason}: {count}")
         else:
